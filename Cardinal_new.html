@@ -366,12 +366,12 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     out.invoiceNo = mInv ? mInv[1] : '';
 
     // Memo documents use the same account mapping but different labels.
-    var credit = /\bCREDIT\s+MEMO\b/i.test(flat);
-    var debit = /\bDEBIT\s+MEMO\b/i.test(flat);
+    var credit = /\b(?:CR|CREDIT)\s+MEMO\s*(?:NUMBER|NO\.?|#)?\s*[:#]?\s*\d{6,}/i.test(flat);
+    var debit = /\b(?:DR|DEBIT)\s+MEMO\s*(?:NUMBER|NO\.?|#)?\s*[:#]?\s*\d{6,}/i.test(flat);
     out.documentType = credit ? 'credit' : debit ? 'debit' : 'invoice';
-    if (!out.invoiceNo && (credit || debit)) {
-      var memoNo = flat.match(/\b(?:CREDIT\s+MEMO|DEBIT\s+MEMO|MEMO)\s*(?:NUMBER|NO\.?|#)?\s*[:#]?\s*(\d{6,})/i);
-      if (memoNo) out.invoiceNo = memoNo[1];
+    if (credit || debit) {
+      var memoNo = flat.match(/\b(?:(?:CR|DR|CREDIT|DEBIT)\s+MEMO)\s*(?:NUMBER|NO\.?|#)?\s*[:#]?\s*(\d{6,})/i);
+      out.invoiceNo = memoNo ? memoNo[1] : '';
     }
     // -- Invoice date --
     var mDate = flat.match(/(?:INVOICE|MEMO)\s+DATE\s*[:#]?\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/i);
@@ -380,7 +380,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     // -- Due date: "Total Due By" (preferred) or "Due Date" --
     var mDue = flat.match(/TOTAL\s+DUE\s+BY\s+(\d{1,2}\/\d{1,2}\/\d{2,4})/i) ||
                flat.match(/DUE\s+DATE\s+(\d{1,2}\/\d{1,2}\/\d{2,4})/i);
-    out.dueDate = mDue ? normDate(mDue[1]) : '';
+    out.dueDate = credit ? '' : (mDue ? normDate(mDue[1]) : '');
 
     // -- Grand total --
     out.amount = extractGrandTotal(t, flat);
@@ -1403,7 +1403,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         '<td>' + esc(rw.shipTo) + '</td>' +
         '<td>' + editCell(idx, 'category', rw.category) + '</td>' +
         '<td>' + editCell(idx, 'klass', rw.klass) + '</td>' +
-        '<td class="num">' + state.fmt2(rw.amount) + '</td>' +
+        '<td class="num">' + (rw.amount === '' ? 'Missing' : state.fmt2(rw.amount)) + '</td>' +
         '<td>' + esc(rw.description) + '</td>' +
         '<td class="reason">' + (needs ? esc(rw.review.join('; ')) : '<span class="okmark">✓</span>') + '</td>' +
         '</tr>';
