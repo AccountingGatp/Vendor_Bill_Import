@@ -242,7 +242,7 @@ table.data input.editin.unset { border-color: var(--warn); background: #fff3f3; 
     <!-- STEP 3: results -->
     <section class="card hidden" id="resultsCard">
       <h2><span class="step-n">3</span> Review &amp; download</h2>
-      <p class="hint">Category and Class come from the reference file by ship-to. <b>Description</b> contains Ship-To details plus Class/location. <b>Memo</b> contains Description + Invoice number + PO number + Vendor name. Fix any <b>[REVIEW NEEDED]</b> cell inline, then download.</p>
+      <p class="hint">Category and Class come from the reference file by ship-to. <b>Description</b> contains Ship-To details plus Class/location. <b>Memo</b> contains Description + Invoice number + PO number + Vendor name. Fix any <b>[REVIEW NEEDED]</b> cells inline. Confirm bulk mapping to save the location for future uploads in this browser (same client and vendor), then download.</p>
 
       <div class="tiles" id="tiles"></div>
 
@@ -1355,7 +1355,14 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
     chain.then(function () {
       state.invoices = parsed;
-      var res = CardinalCore.assembleRows(parsed, state.glIndex, { vendorName: vendorName });
+      var effectiveIndex = Object.assign({}, state.glIndex);
+      var saved = readSavedMappings();
+      parsed.forEach(function(inv) {
+        if (!inv.shipTo || effectiveIndex[inv.shipTo]) return;
+        var m = saved[inv.shipTo];
+        if (m && m.category && m.klass) effectiveIndex[inv.shipTo] = m;
+      });
+      var res = CardinalCore.assembleRows(parsed, effectiveIndex, { vendorName: vendorName });
       state.rows = res.rows;
       state.summary = res.summary;
       renderResults();
@@ -1374,6 +1381,22 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   }
 
   // ---------- Rendering ----------
+  function mappingStorageKey() {
+    return 'gatp.cardinal.shipto.v1:' + JSON.stringify([
+      $('client').value.trim().toLowerCase(), $('vendorName').value.trim().toLowerCase()
+    ]);
+  }
+  function readSavedMappings() {
+    try { return JSON.parse(localStorage.getItem(mappingStorageKey()) || '{}') || {}; }
+    catch(e) { return {}; }
+  }
+  function saveMapping(row) {
+    try {
+      var saved = readSavedMappings();
+      saved[row.shipTo] = {category:row.category, klass:row.klass, vendor:row.vendorName};
+      localStorage.setItem(mappingStorageKey(), JSON.stringify(saved));
+    } catch(e) { alert('Mapping applied to this batch, but browser storage is unavailable.'); }
+  }
   function renderResults() {
     var rows = state.rows, s = state.summary;
 
@@ -1416,6 +1439,11 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         var i = parseInt(this.getAttribute('data-i'), 10);
         var field = this.getAttribute('data-f');
         state.rows[i][field] = this.value;
+        var rw = state.rows[i];
+        if (field === 'klass') {
+          rw.description = rw.description.replace(/ \| Class: .*$/, ' | Class: ' + rw.klass);
+          rw.memo = rw.memo.replace(/ \| Class: .*?(?= \| Invoice:|$)/, ' | Class: ' + rw.klass);
+        }
         recomputeReview(i);
       });
       inp.addEventListener('change', function () {
@@ -1424,6 +1452,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         var valid = function(v) { return v && v.trim() && v !== CardinalCore.REVIEW; };
         if (!rw.shipTo || !valid(rw.category) || !valid(rw.klass)) return;
         if (!window.confirm('Apply this Category and Class to all rows for Ship-To ' + rw.shipTo + '?')) return;
+        saveMapping(rw);
         state.rows.forEach(function(row, j) {
           if (row.shipTo !== rw.shipTo || row.vendorName !== rw.vendorName) return;
           row.category = rw.category;
