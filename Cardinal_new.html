@@ -365,8 +365,16 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     if (!mInv) mInv = flat.match(/INVOICE\s+DATE\s+[\d/]+\s+INVOICE\s+(\d{6,})/i);
     out.invoiceNo = mInv ? mInv[1] : '';
 
+    // Memo documents use the same account mapping but different labels.
+    var credit = /\bCREDIT\s+MEMO\b/i.test(flat);
+    var debit = /\bDEBIT\s+MEMO\b/i.test(flat);
+    out.documentType = credit ? 'credit' : debit ? 'debit' : 'invoice';
+    if (!out.invoiceNo && (credit || debit)) {
+      var memoNo = flat.match(/\b(?:CREDIT\s+MEMO|DEBIT\s+MEMO|MEMO)\s*(?:NUMBER|NO\.?|#)?\s*[:#]?\s*(\d{6,})/i);
+      if (memoNo) out.invoiceNo = memoNo[1];
+    }
     // -- Invoice date --
-    var mDate = flat.match(/INVOICE\s+DATE\s+(\d{1,2}\/\d{1,2}\/\d{2,4})/i);
+    var mDate = flat.match(/(?:INVOICE|MEMO)\s+DATE\s*[:#]?\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/i);
     out.invoiceDate = mDate ? normDate(mDate[1]) : '';
 
     // -- Due date: "Total Due By" (preferred) or "Due Date" --
@@ -376,6 +384,11 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
     // -- Grand total --
     out.amount = extractGrandTotal(t, flat);
+    if (credit || debit) {
+      var total = flat.match(/\b(?:CREDIT|DEBIT)\s+TOTAL\s*[:$]?\s*\$?\s*\(?(-?[\d,]+\.\d{2})\)?-?/i);
+      if (total) out.amount = parseAmount(total[1]);
+      if (!isNaN(out.amount)) out.amount = credit ? -Math.abs(out.amount) : Math.abs(out.amount);
+    }
 
     // -- Customer purchase order / PO number --
     out.purchaseOrder = extractPONumber(t, flat);
@@ -396,7 +409,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     // -- Sanity warnings (surfaced, never silently dropped) --
     if (!out.invoiceNo) out.warnings.push('Invoice number not found');
     if (!out.invoiceDate) out.warnings.push('Invoice date not found');
-    if (!out.dueDate) out.warnings.push('Due date not found');
+    if (!out.dueDate && !credit) out.warnings.push('Due date not found');
     if (isNaN(out.amount)) out.warnings.push('Grand Total not found');
     if (!out.shipTo) out.warnings.push('Ship-To number not found');
 
@@ -778,6 +791,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         memo: memo,
         // meta for the UI / summary
         shipTo: inv.shipTo,
+        documentType: inv.documentType || 'invoice',
         matched: matched,
         review: reviewFields,
         fileName: inv.fileName,
@@ -787,7 +801,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
     var summary = {
       total: rows.length,
-      matched: rows.filter(function (r) { return r.matched && r.review.length === 0; }).length,
+      matched: rows.filter(function (r) { return r.review.length === 0; }).length,
       needReview: rows.filter(function (r) { return r.review.length > 0; }).length,
       unmatched: rows.filter(function (r) { return !r.matched; }).length,
       amount: rows.reduce(function (a, r) { return a + (typeof r.amount === 'number' ? r.amount : 0); }, 0),
@@ -1404,6 +1418,23 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         state.rows[i][field] = this.value;
         recomputeReview(i);
       });
+      inp.addEventListener('change', function () {
+        var i = Number(this.getAttribute('data-i'));
+        var rw = state.rows[i];
+        var valid = function(v) { return v && v.trim() && v !== CardinalCore.REVIEW; };
+        if (!rw.shipTo || !valid(rw.category) || !valid(rw.klass)) return;
+        if (!window.confirm('Apply this Category and Class to all rows for Ship-To ' + rw.shipTo + '?')) return;
+        state.rows.forEach(function(row, j) {
+          if (row.shipTo !== rw.shipTo || row.vendorName !== rw.vendorName) return;
+          row.category = rw.category;
+          row.klass = rw.klass;
+          row.matched = true;
+          row.description = row.description.replace(/ \| Class: .*$/, ' | Class: ' + row.klass);
+          row.memo = row.memo.replace(/ \| Class: .*?(?= \| Invoice:|$)/, ' | Class: ' + row.klass);
+          recomputeReview(j);
+        });
+        renderResults();
+      });
     });
 
     updateDlBadge();
@@ -1418,10 +1449,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   function recomputeReview(i) {
     var rw = state.rows[i];
     var flags = [];
-    if (!rw.matched) flags.push('Ship-To not found in GL');
+    if (!rw.shipTo) flags.push('Ship-To number not found');
     if (!rw.billNo) flags.push('Invoice number not found');
     if (!rw.billDate) flags.push('Invoice date not found');
-    if (!rw.dueDate) flags.push('Due date not found');
+    if (!rw.dueDate && rw.documentType !== 'credit') flags.push('Due date not found');
     if (rw.amount === '' ) flags.push('Grand Total not found');
     if (rw.category === CardinalCore.REVIEW || !rw.category) flags.push('Category');
     if (rw.klass === CardinalCore.REVIEW || !rw.klass) flags.push('Class');
@@ -1434,7 +1465,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       cells[10].innerHTML = flags.length ? esc(flags.join('; ')) : '<span class="okmark">✓</span>';
     }
     // refresh tiles + badge
-    state.summary.matched = state.rows.filter(function (r) { return r.matched && r.review.length === 0; }).length;
+    state.summary.matched = state.rows.filter(function (r) { return r.review.length === 0; }).length;
     state.summary.needReview = state.rows.filter(function (r) { return r.review.length > 0; }).length;
     $('tiles').children[1].querySelector('.v').textContent = state.summary.matched;
     var nr = $('tiles').children[2];
